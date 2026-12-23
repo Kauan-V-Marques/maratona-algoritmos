@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.compiler }} / ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        mode: [release, sanitizers]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure (Release)
+        if: matrix.mode == 'release'
+        run: CXX=${{ matrix.compiler }} cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (Debug + ASan/UBSan)
+        if: matrix.mode == 'sanitizers'
+        run: CXX=${{ matrix.compiler }} cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DALGO_SANITIZE=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test (samples + randomized stress)
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Extra stress iterations
+        if: matrix.mode == 'release'
+        run: |
+          for s in graph dp ds strings math; do
+            STRESS_ITERS=3000 STRESS_SEED=${{ github.run_number }} ./build/stress_$s
+          done
+
+      - name: Benchmarks
+        if: matrix.mode == 'release'
+        run: ./build/bench | tee -a "$GITHUB_STEP_SUMMARY"
